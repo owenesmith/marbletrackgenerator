@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marble_track"
+version = "0.1.0"
+description = "Generate CNC-drillable base files and 3D-printable track segments for a gravity-powered marble track."
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["marble_track*"]

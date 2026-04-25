@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Marble Track Generator</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1>Marble Track Generator</h1>
+    <div id="status" class="status">ready</div>
+  </header>
+
+  <main>
+    <!-- LEFT: designer -->
+    <section class="panel designer">
+      <h2>1. Footprint &amp; start / end</h2>
+      <div class="canvas-toolbar">
+        <label class="mode-toggle">
+          <input type="radio" name="draw-mode" value="footprint" checked> Draw footprint
+        </label>
+        <label class="mode-toggle mode-start">
+          <input type="radio" name="draw-mode" value="start"> Place start
+        </label>
+        <label class="mode-toggle mode-end">
+          <input type="radio" name="draw-mode" value="end"> Place end
+        </label>
+        <button type="button" id="btn-close-poly">Close polygon</button>
+        <button type="button" id="btn-undo">Undo</button>
+        <button type="button" id="btn-clear-all">Clear all</button>
+        <button type="button" id="btn-load-demo">Load Octagonal U Demo</button>
+      </div>
+      <div class="canvas-hint">
+        draw 3+ vertices for the wood outline (double-click or press Enter to close), then switch to
+        <strong>Place start</strong> and click where the marble enters, and
+        <strong>Place end</strong> where it exits. Both must lie on the wood.
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="fp-canvas" width="780" height="580"></canvas>
+        <div id="canvas-overlay"></div>
+      </div>
+      <div class="canvas-status">
+        <span id="coord-readout">cursor: —</span>
+        <span id="bbox-readout">bbox: —</span>
+        <span id="area-readout">area: —</span>
+      </div>
+      <details>
+        <summary>Paste coordinates (one x,y pair per line)</summary>
+        <textarea id="coord-paste" rows="8" placeholder="0, 0&#10;457, 0&#10;457, 584&#10;330, 584&#10;330, 127&#10;127, 127&#10;127, 584&#10;0, 584"></textarea>
+        <button type="button" id="btn-apply-paste">Apply as footprint</button>
+      </details>
+
+      <h2>2. Parameters</h2>
+      <form id="params" class="params-grid">
+        <label>Ball diameter (mm)
+          <input type="number" id="ball-d" value="44" min="1" step="0.5">
+        </label>
+        <label>Start height (mm)
+          <input type="number" id="start-h" value="300" min="1" step="10">
+        </label>
+        <label>End height (mm)
+          <input type="number" id="end-h" value="20" min="1" step="5">
+        </label>
+        <label>Turns
+          <input type="number" id="turns" value="3" min="0.5" step="0.25">
+        </label>
+        <label>Segment length (mm)
+          <input type="number" id="seg-len" value="50" min="10" step="5">
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="skip-stl">
+          Skip STL export (faster)
+        </label>
+      </form>
+
+      <button type="button" id="btn-generate" class="generate">Generate track</button>
+
+      <h2>Log</h2>
+      <pre id="log" class="log"></pre>
+
+      <h2>Output files</h2>
+      <ul id="file-list" class="file-list"><li class="empty">No files yet.</li></ul>
+    </section>
+
+    <!-- RIGHT: 3D viewer -->
+    <section class="panel viewer-panel">
+      <div class="viewer-header">
+        <h2>3D preview</h2>
+        <div class="viewer-controls">
+          <button type="button" id="btn-view-top">Top</button>
+          <button type="button" id="btn-view-iso">Iso</button>
+          <button type="button" id="btn-view-side">Side</button>
+          <button type="button" id="btn-view-fit">Fit</button>
+          <label class="viewer-toggle"><input type="checkbox" id="tgl-posts" checked> posts</label>
+          <label class="viewer-toggle"><input type="checkbox" id="tgl-rails" checked> rails</label>
+          <label class="viewer-toggle"><input type="checkbox" id="tgl-ring"  checked> inset&nbsp;ring</label>
+          <label class="viewer-toggle"><input type="checkbox" id="tgl-base"  checked> base</label>
+        </div>
+      </div>
+      <div id="viewer" class="viewer"></div>
+      <div class="viewer-hint">
+        left-drag rotate · right-drag pan · scroll zoom
+      </div>
+      <div id="stats" class="stats">generate a track to see stats</div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/js/canvas.js"></script>
+  <script type="module" src="/static/js/viewer.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

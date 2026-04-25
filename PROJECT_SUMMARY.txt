@@ -1,0 +1,206 @@
+MARBLE TRACK GENERATOR — PROJECT SUMMARY
+=========================================
+Location: ~/Documents/Apps/marbletrackgenerator
+Last updated: 2026-04-22
+
+
+PURPOSE
+-------
+Python pipeline that takes a 2D footprint (arbitrary polygon) and generates:
+  - A smooth gravity-powered marble track path that spirals/routes through the
+    footprint, with banking computed from curvature.
+  - A CNC-drillable DXF base (footprint outline + post-hole locations).
+  - 3D-printable STL segments that clip onto vertical posts to hold the marble
+    on the track.
+  - A cut-list CSV of post lengths.
+
+The intended physical build wraps around a robot arm (~/Documents/apps/robot)
+so the marble can roll around the arm while it's active.
+
+
+STACK
+-----
+- Python 3.10+ (tested on 3.14 in this env, project venv at .venv/)
+- shapely 2.1     — polygon / corridor / visibility geometry
+- numpy / scipy   — path resampling, Gaussian smoothing, curvature
+- networkx        — Dijkstra on visibility graph
+- build123d       — STL segment geometry
+- ezdxf           — DXF export
+- matplotlib      — PNG previews (top-down + banking profile)
+- flask           — web UI backend
+- Three.js        — 3D preview in browser (vanilla JS, no build step)
+
+
+LAYOUT
+------
+marble_track/
+  cli.py              CLI entry (`python -m marble_track.cli --demo`)
+  demo_shapes.py      Octagonal U builder (6 equal-width planks, 22.5° miters)
+  footprint.py        Footprint wrapper around a shapely Polygon
+  errors.py           PathGenerationError, FootprintTooLargeError, etc.
+  export_dxf.py       write_base_dxf, write_cut_list_csv
+  posts.py            place_posts, compute_segments
+  segments.py         export_segments_stl (build123d)
+  preview.py          render_top_view, render_banking_profile, render_preview
+  paths/
+    base.py           Path3D class (3D polyline + banking)
+    banking.py        compute_banking_profile_from_curvature (smootherstep runoff)
+    perimeter.py      ← main path generator (the heart of the pipeline)
+  web/
+    app.py            Flask routes (/api/generate, /api/demo, /api/download)
+    preview_data.py   Serialize pipeline output for Three.js
+    static/js/app.js  Browser canvas drawer + Three.js viewer
+    templates/index.html
+examples/test_u_shape.py   Hardcoded octagonal-U demo runner
+tests/                     38 pytest tests (all passing as of 2026-04-22)
+
+
+PIPELINE (the core algorithm in paths/perimeter.py)
+---------------------------------------------------
+  generate_perimeter_path(footprint, start_height, end_height,
+                          min_wall_clearance_mm=6.35, lap_count=1, ...)
+
+1. AUTO-DETECT ENDPOINTS
+   Find the two topmost polygon edges (max_y within 0.5 mm tolerance), pick
+   their midpoints, inset 25 mm into the footprint. Fallback: farthest-pair
+   vertices if <2 top edges.
+
+2. CORRIDOR
+   corridor = footprint.buffer(-min_wall_clearance_mm, join_style="mitre",
+                               mitre_limit=10)
+   Default clearance 6.35 mm = 1/4" dowel radius. Keep largest polygon if
+   MultiPolygon. Snap start/end to corridor if needed.
+
+3. VISIBILITY-GRAPH FEASIBLE PATH
+   Build a graph whose nodes are {start, end, all corridor exterior/hole
+   vertices}. Add an edge iff the straight segment lies entirely inside the
+   corridor (shapely covers). Dijkstra (networkx.shortest_path) gives the
+   geometric shortest polyline that doesn't leave the corridor. Vertices of
+   this feasible polyline sit at reflex corridor corners (it hugs inside
+   corners — shortest-path behaviour).
+
+4. PUSH FEASIBLE VERTICES INWARD   ← key step, see "THE BANKING FIX" below
+   guide_corridor = corridor.buffer(-15 mm, mitre)
+   Project each INTERIOR feasible vertex to the nearest point in guide_corridor.
+   Endpoints stay fixed. Dedup near-duplicates.
+
+5. GAUSSIAN SMOOTH
+   Densify the pushed polyline at 2 mm spacing (~500 samples).
+   gaussian_filter1d with sigma starting at guide_inset (~15 mm).
+   Freeze endpoints. If any sample escapes the corridor, halve sigma and retry
+   (up to 6 attempts). Otherwise raise PathGenerationError.
+
+6. ARC-LENGTH RESAMPLE
+   np.interp over cumulative length → 5 mm-spaced points. z linear in s
+   (start_height → end_height).
+
+7. CURVATURE + BANKING
+   Menger-formula signed curvature (3-point stencil) on the resampled polyline.
+   compute_banking_profile_from_curvature: atan(v²·|κ|/g), clamped to
+   max_bank_deg=30°, Gaussian runoff smoothing for C² continuity.
+
+8. FOOTPRINT COVERAGE CHECK
+   Every resampled point must satisfy footprint.covers(Point(x, y)); raise
+   with offending coord if not.
+
+
+DEMO SHAPE
+----------
+Half-octagonal U built from 6 equal-width 100 mm planks mitered at 22.5° (so
+interior angle is 135° at every joint). Constructed analytically:
+
+  miter_inset = plank_width * tan(22.5°)  ≈ 41.42 mm for w=100
+
+12 vertices total (6 outer + 6 inner). After shifting bbox to origin, the
+vertices are:
+
+  outer: (0, 500), (0, 158.58), (158.58, 0), (441.42, 0),
+         (600, 158.58), (600, 500)
+  inner: (500, 500), (500, 200), (400, 100), (200, 100),
+         (100, 200), (100, 500)
+
+All 6 measured plank widths equal 100.00 mm (verified to ~1e-6 mm). Built by
+demo_shapes.build_octagonal_u_footprint(plank_width=100, bottom_half_width=100,
+arm_height=300).
+
+
+THE BANKING FIX (the sharp-corner problem and its resolution)
+-------------------------------------------------------------
+Early attempts fitted a cubic B-spline (scipy splprep) or PchipInterpolator
+through 5–40 feasible-path guide points. All failed: the U's notch requires
+a long detour, and the spline either overshot at reflex corridor corners or
+bowed outside the corridor between widely-spaced guides.
+
+Root cause: when the feasible polyline passes through a REFLEX corridor corner
+(a corner that juts INTO the corridor), any smoother pulls the curve toward
+the bend's concave side — which at a reflex corner is OUTSIDE the corridor.
+
+Fix: before smoothing, push every interior feasible vertex ~15 mm into a
+guide corridor (corridor.buffer(-15, mitre)). That gives the Gaussian bulge
+enough headroom to round each bend without escaping the original corridor.
+With this in place, sigma=15 mm succeeds on the first attempt for the
+octagonal U demo: all 551 dense samples stay inside the corridor, yielding a
+219-point, 1127 mm smooth path.
+
+
+ENTRY POINTS
+------------
+CLI:
+  $ .venv/bin/python -m marble_track.cli --demo
+  $ .venv/bin/python -m marble_track.cli --demo --checkpoint-top-only
+      Fast iteration — only produces output/preview_top.png, no STL/DXF.
+  Flags: --ball-diameter, --start-height, --end-height, --segment-length,
+         --wall-offset (default 6.35 = 1/4"), --no-stl, --demo-shape {oct,rect}
+
+Web:
+  $ .venv/bin/python -m marble_track.web.app
+  Opens http://127.0.0.1:5173 (auto-opens browser).
+  Draw a footprint on the canvas, click "Load Octagonal U Demo", then Generate.
+
+Example runner:
+  $ .venv/bin/python examples/test_u_shape.py
+  Equivalent to `--demo`.
+
+
+OUTPUT (written to ./output/)
+-----------------------------
+  preview_top.png       2D top-down sanity render
+  banking_profile.png   bank angle vs arc length
+  preview.png           isometric render
+  base.dxf              CNC base file (footprint + hole locations)
+  cut_list.csv          post heights
+  segment_NNN.stl       one STL per segment (between posts)
+
+
+KNOWN / POSSIBLE NEXT STEPS
+---------------------------
+- lap_count > 1 is rejected (spiral-inward not implemented). The original
+  design called for multi-lap spirals; currently Phase-2 stub only.
+- Start/end are auto-detected from topmost edges. Custom start/end points
+  from the web UI are accepted via payload.start_xy / end_xy.
+- Banking profile visualizations exist but banking is not yet carved into
+  the STL segment geometry — segments are currently untilted. (Verify in
+  segments.py / export_segments_stl.)
+- No unit test exercises the new "push feasible vertices into guide corridor"
+  step specifically; a regression test for a pathological reflex-corner case
+  would be prudent.
+
+
+KEY CONSTANTS (paths/perimeter.py)
+----------------------------------
+  SAMPLE_SPACING_MM        = 5.0    final path resample spacing
+  ENDPOINT_INSET_MM        = 25.0   auto-detected start/end inset from edge
+  GUIDE_SAFETY_INSET_MM    = 15.0   how far to push feasible vertices inward
+  MITRE_LIMIT              = 10.0   passed to shapely .buffer mitre joins
+  min_wall_clearance_mm    = 6.35   default 1/4" dowel radius
+
+
+FILES TOUCHED MOST RECENTLY
+---------------------------
+marble_track/paths/perimeter.py   pipeline rewrite (visibility + Gauss smooth)
+marble_track/demo_shapes.py       NEW — equal-width-plank U builder
+marble_track/cli.py               uses build_octagonal_u_footprint, logs widths
+marble_track/web/app.py           /api/demo payload uses the new builder
+examples/test_u_shape.py          matches the above
+marble_track/web/static/js/app.js Demo button sets start/end=null (auto-detect)
+marble_track/web/templates/index.html  Button label: "Load Octagonal U Demo"
